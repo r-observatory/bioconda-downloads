@@ -19,7 +19,7 @@ All shards live as assets on the [`current` release](https://github.com/r-observ
 
 ### Recent data (last 400 days)
 
-For most use cases this is the only file you need, about 100 MB. It holds the 400 days of `bioconda_downloads_daily` up to the newest day in the data, plus the full `bioconda_downloads_summary` and `bioconda_packages` tables.
+For most use cases this is the only file you need, about 120 MB. It holds the 400 days of `bioconda_downloads_daily` up to the newest day in the data, plus the full `bioconda_downloads_summary` and `bioconda_packages` tables.
 
 ```bash
 gh release download current \
