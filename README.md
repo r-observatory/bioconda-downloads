@@ -11,15 +11,15 @@ Daily per-package download statistics for R packages on [bioconda](https://bioco
 > - **Anaconda publishes the files about once a month.** The counts are daily, but Anaconda uploads a whole month of daily files early in the following month (the August 2026 files appeared on 1 September, the July files on 13 August). Most daily runs find nothing new, and the latest day in the release can trail today by up to about two months.
 > - **The summary holds only rows with a `cran` or `bioc` origin.** A run builds no summary row for a name it resolves to `other`, such as conda-native R tooling. The R interpreter `r-base` and the `r-essentials` and `r-recommended` metapackages never have a row, even where a CRAN package has the same stripped name (CRAN's archived `essentials` is not `r-essentials`). For any other package, a `cran` or `bioc` row in the previous summary is carried forward when the run builds no row for it: it keeps the origin and name it was stored with, and its totals are set to zero. Some `bioconductor-*` names that were stored as `bioc` before the pipeline used the ledger, and that the ledger does not list (for example `bioconductor-data-packages`), still have a row this way, even where the daily table has counts for them. Daily counts for all of these names stay in `bioconda_downloads_daily`, so a channel total summed from the daily table counts every `r-*` and `bioconductor-*` package.
 > - **`origin = 'cran'` counts overlap conceptually with [conda-forge-downloads](https://github.com/r-observatory/conda-forge-downloads).** The same CRAN packages are frequently available on both channels; the two pipelines count independent CDN traffic on different channels, not a single combined total.
-> - **The daily grain and 30/90/365-day windows match `cran-downloads`, but the absolute numbers are not directly comparable across sources.** bioconda, conda-forge, CRAN, r2u, COPR, and autoOBS each serve a different population over different infrastructure with different counting methods. Use each source for its own trend, not for cross-source magnitude comparisons.
+> - **The daily grain matches `cran-downloads`, but the absolute numbers are not directly comparable across sources.** The 30/90/365-day windows here end on the latest day in the data, weeks earlier than CRAN's. bioconda, conda-forge, CRAN, r2u, COPR, and autoOBS each serve a different population over different infrastructure with different counting methods. Use each source for its own trend, not for cross-source magnitude comparisons.
 
 ## Data Access
 
-All shards live as assets on the [`current` release](https://github.com/r-observatory/bioconda-downloads/releases/tag/current). Each daily run uploads only the shards that changed; the rest remain unchanged.
+All shards live as assets on the [`current` release](https://github.com/r-observatory/bioconda-downloads/releases/tag/current). Each daily run uploads only the shards that changed; the rest remain unchanged. The files are plain SQLite databases, not compressed.
 
 ### Recent data (last 400 days)
 
-For most use cases this is the only file you need. It holds the rolling 400-day window of `bioconda_downloads_daily` plus the full `bioconda_downloads_summary` and `bioconda_packages` tables.
+For most use cases this is the only file you need, about 100 MB. It holds the rolling 400-day window of `bioconda_downloads_daily` plus the full `bioconda_downloads_summary` and `bioconda_packages` tables.
 
 ```bash
 gh release download current \
@@ -28,6 +28,7 @@ gh release download current \
 ```
 
 ```r
+options(timeout = 600)  # the default of 60 seconds can be too short
 url <- "https://github.com/r-observatory/bioconda-downloads/releases/download/current/bioconda-downloads-recent.db"
 download.file(url, "bioconda-downloads-recent.db", mode = "wb")
 
@@ -81,7 +82,24 @@ gh release download current \
 ```bash
 gh release download current \
   --repo r-observatory/bioconda-downloads \
-  --pattern "bioconda-downloads-*.db"
+  --pattern "bioconda-downloads-20*.db"
+```
+
+SQLite attaches at most 10 databases at once by default, so read the years one after another:
+
+```r
+library(RSQLite)
+shards <- sort(Sys.glob("bioconda-downloads-20*.db"))
+history <- do.call(rbind, lapply(shards, function(shard) {
+  con <- dbConnect(SQLite(), shard)
+  on.exit(dbDisconnect(con))
+  dbGetQuery(con, "
+    SELECT date, count
+    FROM bioconda_downloads_daily
+    WHERE package = 'bioconductor-deseq2'
+    ORDER BY date
+  ")
+}))
 ```
 
 ### Summary only
@@ -96,7 +114,7 @@ gh release download current \
 
 ### Manifest
 
-`manifest.json` lists which shards changed in the most recent run, the source kind (`hourly` for a live read, `frozen` for a heartbeat when the source was unreachable), per-shard coverage, and freshness timestamps.
+`manifest.json` lists which shards changed in the most recent run, the source kind (`hourly` for a live read, `frozen` for a heartbeat when the source was unreachable), per-shard coverage, and freshness timestamps. `summary.latest_date` is the newest day the data holds.
 
 ```bash
 gh release download current \
@@ -147,6 +165,10 @@ SELECT package, canonical_name, total_30d, rank_30d
  LIMIT 50;
 ```
 
+## Updates
+
+The pipeline looks for new files daily at 05:15 UTC. New counts arrive about once a month, a whole month at a time. To see how fresh the data is, read `summary.latest_date` in the [manifest](#manifest). `last_changed` is no guide to that: it also moves when only a package's name or CRAN status changed.
+
 ## Schema
 
 ### `bioconda_downloads_daily`
@@ -176,7 +198,7 @@ Per-package standing, rebuilt each run from the accumulated daily series. Presen
 | `rank_90d` | INTEGER | Rank by `total_90d` |
 | `rank_365d` | INTEGER | Rank by `total_365d` |
 | `avg_daily_30d` | REAL | `total_30d` divided by 30 |
-| `trend` | REAL | Percent change: last 30 days vs the prior 30 days; `NULL` until roughly 60 days of history exist |
+| `trend` | REAL | Percent change: last 30 days vs the prior 30 days; `NULL` when the prior window is empty |
 | `first_date` | TEXT | Earliest date this package appears in the daily series (`YYYY-MM-DD`) |
 | `last_date` | TEXT | Latest date this package appears in the daily series (`YYYY-MM-DD`) |
 | `identity_state` | TEXT | The ledger's state for the package when the row was built: `live` while the package is on CRAN or Bioconductor, `archived` once it has left. `NULL` when the row was built without the ledger, either in a run that fell back to the cached mapping or before the pipeline used the ledger |
